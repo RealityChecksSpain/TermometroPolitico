@@ -292,7 +292,7 @@ async function informe() {
     porEstado[f.estado] = (porEstado[f.estado] ?? 0) + 1;
     if (f.estado !== 'leida') continue;
     porImpacto[f.impacto] = (porImpacto[f.impacto] ?? 0) + 1;
-    if (f.coste_nuevo_declarado != null || f.ahorro_declarado != null) conCifra++;
+    if (Number(f.coste_nuevo_declarado ?? 0) > 0 || Number(f.ahorro_declarado ?? 0) > 0) conCifra++;
     nuevo += Number(f.coste_nuevo_declarado ?? 0);
     ahorro += Number(f.ahorro_declarado ?? 0);
     cargasAdmin += (f.cargas ?? []).filter((c: any) => c.afecta_a === 'administraciones').length;
@@ -302,7 +302,7 @@ async function informe() {
   for (const [k, v] of Object.entries(porEstado).sort()) console.log(`  ${k.padEnd(16)} ${v}`);
   console.log('\nLO QUE DECLARAN LAS MEMORIAS LEÍDAS');
   for (const [k, v] of Object.entries(porImpacto).sort()) console.log(`  ${k.padEnd(20)} ${v}`);
-  console.log(`\n  memorias que dan alguna cifra:     ${conCifra}`);
+  console.log(`\n  memorias que cifran cargas o ahorros: ${conCifra}`);
   console.log(`  cargas nuevas declaradas (suma):   ${eur(nuevo)} al año`);
   console.log(`  ahorros declarados (suma):         ${eur(ahorro)} al año`);
   console.log(`  cargas sobre administraciones:     ${cargasAdmin} (el método oficial no las cifra)\n`);
