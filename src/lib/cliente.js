@@ -425,6 +425,16 @@ export function traerPromesas(partido, soloVerificables = false, limite = 200, e
   });
 }
 
+export function traerCargasNormas() {
+  return recordar('cargasNormas', async () => {
+    const r = await leerPaginado('v_norma_cargas', q => q
+      .select('id_portal, boe_id, titulo, tipo, ministerio, fecha_boe, url_main, estado, impacto, cifra_ficha, sentido_ficha, coste_nuevo_declarado, ahorro_declarado, cargas, sin_cuantificar, cita')
+      .order('fecha_boe', { ascending: false }).order('id_portal'), false);
+    if (r.error) throw r.error;
+    return r.data ?? [];
+  });
+}
+
 export function traerProgramasInicio() {
   return recordar('programasInicio', async () => {
     const { data, error } = await leerConRespaldo('mv_programas_inicio', 'v_programas_inicio', q => q.select('*'));

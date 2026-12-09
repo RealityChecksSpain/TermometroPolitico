@@ -5,6 +5,7 @@ import Hallazgos from './Hallazgos.jsx';
 import Portada from './Portada.jsx';
 import AvisoCortes from './AvisoCortes.jsx';
 import Programas from './Programas.jsx';
+import CargasPortada from './CargasPortada.jsx';
 import { detectarPerfil, detectarPerfilAmpliado, EJEMPLOS } from '../lib/perfil.js';
 import { nombreColectivo } from '../lib/etiquetas.js';
 import { implicacionDe } from '../lib/implicaciones.js';
@@ -160,6 +161,7 @@ export default function Inicio({ cobertura, colectivos, facetas, onVotacion, onI
     <div>
       <AvisoCortes />
       <Programas onIr={onIr} />
+      <CargasPortada onIr={onIr} />
       <Portada onIr={onIr} onLey={onVotacion} ultimas={ultimas} estadoUltimas={estadoUltimas} colectivos={colectivos}
         escanos={cobertura?.escanos ?? 350} leyes={cobertura?.normas}
         valor={perfil} onValor={cambiarPerfil} onEnviar={buscar}

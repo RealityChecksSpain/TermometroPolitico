@@ -11,6 +11,7 @@ const Mapa = lazy(() => import('./components/Mapa.jsx'));
 const Metodologia = lazy(() => import('./components/Metodologia.jsx'));
 const Descargas = lazy(() => import('./components/Descargas.jsx'));
 const Partidos = lazy(() => import('./components/Partidos.jsx'));
+const Cargas = lazy(() => import('./components/Cargas.jsx'));
 const Madrid = lazy(() => import('./components/Madrid.jsx'));
 const Andalucia = lazy(() => import('./components/Andalucia.jsx'));
 import Inicio from './components/Inicio.jsx';
@@ -32,7 +33,8 @@ const CABECERAS = {
   leyes: ['Congreso de los Diputados', 'Lo que se vota y quién lo vota'],
   diputados: ['Congreso de los Diputados', 'Quién se sienta en el Congreso'],
   partidos: ['Congreso de los Diputados', 'Lo que prometen y lo que hacen'],
-  siguiendo: ['Tu lista', 'Lo que sigues']
+  siguiendo: ['Tu lista', 'Lo que sigues'],
+  cargas: ['Gobierno de España', 'Lo que cuesta cumplir las normas']
 };
 const ESTILO_ESPANA = `
 ${cssBauhaus(ES)}
@@ -313,7 +315,7 @@ body{padding-bottom:28px}
 }
 `;
 
-const DIFERIDAS = ['siguiendo', 'partidos', 'ejes', 'metodo', 'datos'];
+const DIFERIDAS = ['siguiendo', 'partidos', 'ejes', 'metodo', 'datos', 'cargas'];
 
 function EstadoCarga({ listo, fallo, vacio, cargando, onReintentar }) {
   if (fallo) {
@@ -379,6 +381,14 @@ function IconoEjes({ acento }) {
   </>);
 }
 
+function IconoCargas({ acento }) {
+  return (<>
+    <path d="M5 1.5H15L20 6.5V22.5H5Z" />
+    <rect x="8" y="10" width="9" height="2.2" fill={acento} />
+    <rect x="8" y="14.4" width="9" height="2.2" fill={acento} />
+  </>);
+}
+
 function IconoSiguiendo({ acento }) {
   return (
     <>
@@ -395,7 +405,8 @@ const ICONOS = {
   leyes: IconoLeyes,
   diputados: IconoDiputados,
   partidos: IconoPartidos,
-  ejes: IconoEjes
+  ejes: IconoEjes,
+  cargas: IconoCargas
 };
 
 function Icono({ tipo }) {
@@ -707,7 +718,7 @@ export default function App() {
     <pre className="em" style={{ fontSize: 12, background: '#FBE9EC', padding: 12, borderRadius: 3, whiteSpace: 'pre-wrap', marginTop: 12 }}>{error}</pre>
   </div></>;
 
-  const secciones = [['inicio', 'Inicio'], ['siguiendo', 'Siguiendo'], ['leyes', 'Leyes'], ['diputados', 'Diputados'], ['partidos', 'Partidos'], ['ejes', 'Mapa']];
+  const secciones = [['inicio', 'Inicio'], ['siguiendo', 'Siguiendo'], ['leyes', 'Leyes'], ['diputados', 'Diputados'], ['partidos', 'Partidos'], ['cargas', 'Trámites'], ['ejes', 'Mapa']];
   const heroUtil = seccion === 'diputados' || (seccion === 'leyes' && Boolean(votacionSel));
   const mostrarHemiciclo = estrecho
     ? heroUtil
@@ -1210,6 +1221,7 @@ export default function App() {
                 {seccion === 'siguiendo' && <FeedPersonal />}
                 {seccion === 'partidos' && <Partidos />}
                 {seccion === 'ejes' && <Mapa />}
+                {seccion === 'cargas' && <Cargas />}
                 {seccion === 'metodo' && <Metodologia cobertura={cobertura} />}
                 {seccion === 'datos' && <Descargas />}
               </Suspense>
@@ -1225,7 +1237,9 @@ export default function App() {
             ? 'Fuente: Asamblea de Madrid, fichas de diputados y declaraciones de bienes publicadas.'
             : camara === 'andalucia'
               ? 'Fuente: Parlamento de Andalucía (fichas, registro de votaciones del Pleno y Boletín Oficial) y BOJA.'
-              : 'Fuente: Congreso de los Diputados, datos abiertos. Ley 37/2007.'}{' '}
+              : seccion === 'cargas'
+                ? 'Fuente: memorias del análisis de impacto normativo del Portal de Transparencia del Gobierno de España y BOE.'
+                : 'Fuente: Congreso de los Diputados, datos abiertos. Ley 37/2007.'}{' '}
           Aplicación independiente, sin vínculo con ninguna institución.{' '}
           {camara === 'espana' && (<>
             <button onClick={() => { setSeccion('metodo'); setVotacionSel(null); }} style={{
