@@ -14,7 +14,7 @@ process.env.MODELO_IA = MODELO;
 process.env.MAX_TOKENS_IA ??= '8192';
 const { preguntar, procesarLote, modeloActivo } = await import('../src/lib/gemini');
 
-const VERSION = 'cargas-v1-2026-12';
+const VERSION = 'cargas-v2-2026-12';
 const DESDE = process.env.DESDE ?? '2023-01-01';
 const PORTAL = 'https://transparencia.gob.es';
 const CATALOGO = process.argv.includes('--catalogo');
@@ -26,6 +26,8 @@ const ESQUEMA = {
   type: 'object',
   properties: {
     impacto: { type: 'string', enum: ['reduce', 'incorpora', 'reduce_e_incorpora', 'no_afecta', 'no_consta'] },
+    cifra_ficha: { type: 'number', nullable: true },
+    sentido_ficha: { type: 'string', enum: ['reduccion', 'incremento', 'no_consta'] },
     coste_nuevo_declarado: { type: 'number', nullable: true },
     ahorro_declarado: { type: 'number', nullable: true },
     cargas: {
@@ -37,18 +39,20 @@ const ESQUEMA = {
           articulo: { type: 'string' },
           sentido: { type: 'string', enum: ['nueva', 'ahorro'] },
           afecta_a: { type: 'string', enum: ['ciudadanos', 'empresas', 'administraciones', 'mixto', 'no_consta'] },
+          tipo_tabla: { type: 'integer', nullable: true },
+          periodicidad: { type: 'string', enum: ['anual', 'una_vez', 'no_consta'] },
           coste_unitario: { type: 'number', nullable: true },
           frecuencia: { type: 'number', nullable: true },
           poblacion: { type: 'number', nullable: true },
           total_anual: { type: 'number', nullable: true }
         },
-        required: ['descripcion', 'sentido', 'afecta_a']
+        required: ['descripcion', 'sentido', 'afecta_a', 'periodicidad']
       }
     },
     sin_cuantificar: { type: 'string' },
     cita: { type: 'string' }
   },
-  required: ['impacto', 'cargas', 'sin_cuantificar', 'cita']
+  required: ['impacto', 'sentido_ficha', 'cargas', 'sin_cuantificar', 'cita']
 };
 
 function prompt(titulo: string, extracto: string): string {
@@ -64,9 +68,14 @@ ${extracto}
 Devuelve:
 - impacto: lo que la memoria declara. "reduce", "incorpora", "reduce_e_incorpora", "no_afecta" o "no_consta".
   La ficha de resumen suele listar las tres opciones y la marca de la casilla se pierde al leer el documento: si solo aparecen las opciones sin una marca clara ni texto que lo diga, no deduzcas nada de la ficha y decide por el texto del apartado de cargas. Si no hay forma de saberlo, "no_consta".
-- coste_nuevo_declarado: euros al año de cargas nuevas que la memoria cifra como total. null si no da cifra.
-- ahorro_declarado: euros al año de ahorro que la memoria cifra como total. null si no da cifra.
-- cargas: cada carga que la memoria identifica, con los números que la propia memoria da (coste unitario en euros, frecuencia anual, población afectada y total anual). null en cada número que la memoria no dé. No calcules ni completes números que no estén escritos.
+- cifra_ficha y sentido_ficha: la cuantificación que da el resumen o la conclusión de la memoria (la «cuantificación estimada»), que a menudo es un saldo neto, y si es una reducción o un incremento de cargas. null y "no_consta" si no la da.
+- coste_nuevo_declarado: suma de las cargas NUEVAS que la memoria cifra, en euros, sin restar ahorros. null si no la da.
+- ahorro_declarado: suma de las cargas ELIMINADAS o reducidas que la memoria cifra, en euros, sin restar las nuevas. null si no la da.
+  No pongas un saldo neto en ninguno de estos dos campos: el saldo va en cifra_ficha.
+- cargas: cada carga que la memoria identifica, con los números que la propia memoria da. null en cada número que la memoria no dé. No calcules ni completes números que no estén escritos.
+  tipo_tabla: muchas memorias incluyen en sus tablas el número del tipo de carga de la tabla oficial del método simplificado (1 solicitud presencial, 2 solicitud electrónica, 4 y 7 documentos, 8 aportación de datos, 10 informe y memoria, 11 conservar documentos, 12 y 13 registro, 14 y 15 libros, 16 auditoría, 17 información a terceros, 18 documento público, 19 comunicar o publicar). Ese número va aquí y NUNCA es un coste ni una frecuencia.
+  coste_unitario: euros por cada vez. frecuencia: veces al año (0.5 si es cada dos años). poblacion: número de afectados. total_anual: el importe que la memoria da para esa carga.
+  periodicidad: "anual" si se repite cada año o con una frecuencia periódica, "una_vez" si se hace una sola vez (adaptación inicial, inscripción del parque existente, un plan que se elabora una vez), "no_consta" si no se sabe.
   afecta_a: a quién se impone según la memoria: ciudadanos, empresas, administraciones, mixto o no_consta.
 - sin_cuantificar: obligaciones o cargas que la memoria menciona pero no cifra, en una o dos frases. Cadena vacía si no hay.
 - cita: la frase literal de la memoria que mejor apoya el impacto, recortada a 300 caracteres.
@@ -201,14 +210,29 @@ function fragmentos(texto: string): string {
   return salida.slice(0, MAX_VENTANA);
 }
 
+function cuadra(c: any): boolean | null {
+  const { coste_unitario: u, frecuencia: f, poblacion: p, total_anual: t } = c;
+  if ([u, p, t].some(x => x == null || x === 0)) return null;
+  const veces = f && f > 0 ? f : 1;
+  const calculo = u * veces * p;
+  return Math.abs(calculo - t) <= Math.max(1, Math.abs(t) * 0.02);
+}
+
 function numero(v: any): number | null {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
 
 async function leer() {
-  const todas = await traerTodo<any>((a, b) =>
+  const sinLeer = await traerTodo<any>((a, b) =>
     db().from('norma_cargas').select('id_portal, titulo, url_main, estado').in('estado', ['catalogada', 'error_lectura']).order('id_portal').range(a, b));
+  const anteriores = await traerTodo<any>((a, b) =>
+    db().from('norma_cargas').select('id_portal, titulo, url_main, estado, version, cargas, coste_nuevo_declarado, ahorro_declarado')
+      .eq('estado', 'leida').neq('version', VERSION).order('id_portal').range(a, b));
+  const conCifras = anteriores.filter((f: any) =>
+    (Array.isArray(f.cargas) && f.cargas.length > 0) || Number(f.coste_nuevo_declarado ?? 0) > 0 || Number(f.ahorro_declarado ?? 0) > 0);
+  const todas = [...sinLeer, ...conCifras];
+  if (conCifras.length) console.log(`\nSe vuelven a leer con la versión ${VERSION} las ${conCifras.length} memorias con cifras leídas con una versión anterior.`);
   const pendientes = LIMITE > 0 ? todas.slice(0, LIMITE) : todas;
   console.log(`\nModelo: ${modeloActivo()} (fijo, no cambia a otro si se acaba la cuota)`);
   console.log(`Memorias pendientes de leer: ${todas.length}${LIMITE ? ` · en esta tanda: ${pendientes.length}` : ''}\n`);
@@ -240,20 +264,29 @@ async function leer() {
     const r = await preguntar<any>(prompt(n.titulo, extracto), cadencia, { esquema: ESQUEMA, temperatura: 0 });
     if (!r.ok || !r.datos || r.modelo !== MODELO) return null;
     const d = r.datos;
-    const cargas = (Array.isArray(d.cargas) ? d.cargas : []).map((c: any) => ({
-      descripcion: String(c.descripcion ?? '').slice(0, 300),
-      articulo: String(c.articulo ?? '').slice(0, 60),
-      sentido: c.sentido === 'ahorro' ? 'ahorro' : 'nueva',
-      afecta_a: c.afecta_a ?? 'no_consta',
-      coste_unitario: numero(c.coste_unitario),
-      frecuencia: numero(c.frecuencia),
-      poblacion: numero(c.poblacion),
-      total_anual: numero(c.total_anual)
-    }));
+    const cargas = (Array.isArray(d.cargas) ? d.cargas : []).map((c: any) => {
+      const carga = {
+        descripcion: String(c.descripcion ?? '').slice(0, 300),
+        articulo: String(c.articulo ?? '').slice(0, 60),
+        sentido: c.sentido === 'ahorro' ? 'ahorro' : 'nueva',
+        afecta_a: c.afecta_a ?? 'no_consta',
+        tipo_tabla: numero(c.tipo_tabla),
+        periodicidad: ['anual', 'una_vez'].includes(c.periodicidad) ? c.periodicidad : 'no_consta',
+        coste_unitario: numero(c.coste_unitario),
+        frecuencia: numero(c.frecuencia),
+        poblacion: numero(c.poblacion),
+        total_anual: numero(c.total_anual),
+        cuadra: null as boolean | null
+      };
+      carga.cuadra = cuadra(carga);
+      return carga;
+    });
     const { error } = await db().from('norma_cargas').update({
       estado: 'leida',
       formato: doc.formato,
       impacto: d.impacto,
+      cifra_ficha: numero(d.cifra_ficha),
+      sentido_ficha: ['reduccion', 'incremento'].includes(d.sentido_ficha) ? d.sentido_ficha : 'no_consta',
       coste_nuevo_declarado: numero(d.coste_nuevo_declarado),
       ahorro_declarado: numero(d.ahorro_declarado),
       cargas,
@@ -284,28 +317,45 @@ async function leer() {
 
 async function informe() {
   const filas = await traerTodo<any>((a, b) =>
-    db().from('norma_cargas').select('estado, impacto, coste_nuevo_declarado, ahorro_declarado, cargas, tipo').order('id_portal').range(a, b));
+    db().from('norma_cargas').select('titulo, estado, version, impacto, cifra_ficha, sentido_ficha, cargas').order('id_portal').range(a, b));
   const porEstado: Record<string, number> = {};
   const porImpacto: Record<string, number> = {};
-  let conCifra = 0, nuevo = 0, ahorro = 0, cargasAdmin = 0;
+  const suma = { anual_nueva: 0, anual_ahorro: 0, unica_nueva: 0, unica_ahorro: 0, sin_periodo: 0 };
+  let conCifra = 0, cargasAdmin = 0, noCuadran = 0, viejas = 0;
+  const revisar: string[] = [];
   for (const f of filas) {
     porEstado[f.estado] = (porEstado[f.estado] ?? 0) + 1;
     if (f.estado !== 'leida') continue;
     porImpacto[f.impacto] = (porImpacto[f.impacto] ?? 0) + 1;
-    if (Number(f.coste_nuevo_declarado ?? 0) > 0 || Number(f.ahorro_declarado ?? 0) > 0) conCifra++;
-    nuevo += Number(f.coste_nuevo_declarado ?? 0);
-    ahorro += Number(f.ahorro_declarado ?? 0);
-    cargasAdmin += (f.cargas ?? []).filter((c: any) => c.afecta_a === 'administraciones').length;
+    const cargas = Array.isArray(f.cargas) ? f.cargas : [];
+    if (cargas.length && f.version !== VERSION) viejas++;
+    if (cargas.some((c: any) => Number(c.total_anual ?? 0) > 0)) conCifra++;
+    for (const c of cargas) {
+      const t = Number(c.total_anual ?? 0);
+      if (c.afecta_a === 'administraciones') cargasAdmin++;
+      if (c.cuadra === false) { noCuadran++; if (revisar.length < 15) revisar.push(`${String(f.titulo).slice(0, 60)} · ${String(c.descripcion).slice(0, 50)}`); }
+      if (c.periodicidad === 'anual') { if (c.sentido === 'ahorro') suma.anual_ahorro += t; else suma.anual_nueva += t; }
+      else if (c.periodicidad === 'una_vez') { if (c.sentido === 'ahorro') suma.unica_ahorro += t; else suma.unica_nueva += t; }
+      else suma.sin_periodo += t;
+    }
   }
   const eur = (n: number) => `${Math.round(n).toLocaleString('es')} €`;
   console.log('\nNORMAS POR ESTADO');
   for (const [k, v] of Object.entries(porEstado).sort()) console.log(`  ${k.padEnd(16)} ${v}`);
   console.log('\nLO QUE DECLARAN LAS MEMORIAS LEÍDAS');
   for (const [k, v] of Object.entries(porImpacto).sort()) console.log(`  ${k.padEnd(20)} ${v}`);
-  console.log(`\n  memorias que cifran cargas o ahorros: ${conCifra}`);
-  console.log(`  cargas nuevas declaradas (suma):   ${eur(nuevo)} al año`);
-  console.log(`  ahorros declarados (suma):         ${eur(ahorro)} al año`);
-  console.log(`  cargas sobre administraciones:     ${cargasAdmin} (el método oficial no las cifra)\n`);
+  console.log(`\n  memorias con cargas cifradas:        ${conCifra}`);
+  console.log(`  memorias con cifras aún en versión antigua: ${viejas}`);
+  console.log('\nSUMA DEL DESGLOSE DE LAS MEMORIAS (orientativa: cada ministerio estima a su manera)');
+  console.log(`  cargas nuevas cada año:      ${eur(suma.anual_nueva)}`);
+  console.log(`  cargas eliminadas cada año:  ${eur(suma.anual_ahorro)}`);
+  console.log(`  cargas nuevas de una vez:    ${eur(suma.unica_nueva)}`);
+  console.log(`  cargas eliminadas de una vez: ${eur(suma.unica_ahorro)}`);
+  console.log(`  sin periodicidad clara:      ${eur(suma.sin_periodo)}`);
+  console.log(`\n  cargas sobre administraciones: ${cargasAdmin} (el método oficial no las cifra)`);
+  console.log(`  cargas cuya multiplicación no da el total: ${noCuadran}`);
+  revisar.forEach(r => console.log(`    ${r}`));
+  console.log('');
 }
 
 if (INFORME) await informe();
