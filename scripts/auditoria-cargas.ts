@@ -19,6 +19,7 @@ const DESDE = process.env.DESDE ?? '2023-01-01';
 const PORTAL = 'https://transparencia.gob.es';
 const CATALOGO = process.argv.includes('--catalogo');
 const INFORME = process.argv.includes('--informe');
+const VERIFICAR = process.argv.includes('--verificar');
 const LIMITE = Number(process.argv.find(a => a.startsWith('--limite='))?.split('=')[1] ?? 0);
 const MAX_VENTANA = 30000;
 
@@ -218,6 +219,28 @@ function cuadra(c: any): boolean | null {
   return Math.abs(calculo - t) <= Math.max(1, Math.abs(t) * 0.02);
 }
 
+function numerosDelTexto(texto: string): Set<string> {
+  const salida = new Set<string>();
+  for (const m of texto.matchAll(/\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g)) {
+    const v = Number(m[0].replace(/\./g, '').replace(',', '.'));
+    if (Number.isFinite(v)) salida.add(v.toFixed(2));
+  }
+  return salida;
+}
+
+function enTexto(v: any, numeros: Set<string>): boolean | null {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return numeros.has(n.toFixed(2));
+}
+
+function marcarEnMemoria(cargas: any[], ficha: any, numeros: Set<string>) {
+  return {
+    cargas: cargas.map(c => ({ ...c, en_memoria: enTexto(c.total_anual, numeros) })),
+    ficha_en_memoria: enTexto(ficha, numeros)
+  };
+}
+
 function numero(v: any): number | null {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
@@ -281,6 +304,7 @@ async function leer() {
       carga.cuadra = cuadra(carga);
       return carga;
     });
+    const marcado = marcarEnMemoria(cargas, d.cifra_ficha, numerosDelTexto(doc.texto));
     const { error } = await db().from('norma_cargas').update({
       estado: 'leida',
       formato: doc.formato,
@@ -289,7 +313,8 @@ async function leer() {
       sentido_ficha: ['reduccion', 'incremento'].includes(d.sentido_ficha) ? d.sentido_ficha : 'no_consta',
       coste_nuevo_declarado: numero(d.coste_nuevo_declarado),
       ahorro_declarado: numero(d.ahorro_declarado),
-      cargas,
+      cargas: marcado.cargas,
+      ficha_en_memoria: marcado.ficha_en_memoria,
       sin_cuantificar: String(d.sin_cuantificar ?? '').slice(0, 600),
       cita: String(d.cita ?? '').slice(0, 300),
       modelo: r.modelo,
@@ -358,7 +383,35 @@ async function informe() {
   console.log('');
 }
 
+async function verificar() {
+  const filas = (await traerTodo<any>((a, b) =>
+    db().from('norma_cargas').select('id_portal, titulo, url_main, cargas, cifra_ficha').eq('estado', 'leida').order('id_portal').range(a, b)))
+    .filter((f: any) => (Array.isArray(f.cargas) && f.cargas.some((c: any) => Number(c.total_anual ?? 0) > 0)) || Number(f.cifra_ficha ?? 0) > 0);
+  console.log(`\nMemorias con cifras que se comprueban: ${filas.length} (sin usar Gemini)\n`);
+  let hechas = 0, fallos = 0, lineas = 0, lineasEnMemoria = 0, fichas = 0, fichasEnMemoria = 0;
+  for (const f of filas) {
+    let texto = '';
+    try {
+      texto = (await textoDeMemoria(f.url_main)).texto;
+    } catch { fallos++; continue; }
+    if (texto.trim().length < 500) { fallos++; continue; }
+    const marcado = marcarEnMemoria(f.cargas ?? [], f.cifra_ficha, numerosDelTexto(texto));
+    const { error } = await db().from('norma_cargas').update({ cargas: marcado.cargas, ficha_en_memoria: marcado.ficha_en_memoria }).eq('id_portal', f.id_portal);
+    if (error) { console.log(`  error ${f.id_portal}: ${error.message}`); fallos++; continue; }
+    for (const c of marcado.cargas) if (c.en_memoria !== null) { lineas++; if (c.en_memoria) lineasEnMemoria++; }
+    if (marcado.ficha_en_memoria !== null) { fichas++; if (marcado.ficha_en_memoria) fichasEnMemoria++; }
+    hechas++;
+    if (hechas % 25 === 0) console.log(`  ${hechas}/${filas.length} comprobadas`);
+  }
+  console.log('\nRESULTADO');
+  console.log(`  memorias comprobadas: ${hechas} · no se pudieron descargar: ${fallos}`);
+  console.log(`  importes de trámites que aparecen escritos en la memoria: ${lineasEnMemoria} de ${lineas}`);
+  console.log(`  cifras de la ficha que aparecen escritas en la memoria:   ${fichasEnMemoria} de ${fichas}`);
+  console.log('\nLa web solo enseña las cifras que aparecen escritas en la memoria.\n');
+}
+
 if (INFORME) await informe();
+else if (VERIFICAR) await verificar();
 else if (CATALOGO) await catalogar();
 else await leer();
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { PALETAS, Cifra } from './Bauhaus.jsx';
 import { traerCargasNormas } from '../lib/cliente.js';
-import { tituloCorto, resumenNorma, euros, partesNueva, partesAhorro, IMPACTO, A_QUIEN } from '../lib/cargas.js';
+import { tituloCorto, resumenNorma, euros, partesNueva, partesAhorro, enMemoria, IMPACTO, A_QUIEN } from '../lib/cargas.js';
 
 const P = PALETAS.espana;
 
@@ -32,7 +32,7 @@ function numero(v) {
 
 function Detalle({ f, r }) {
   const cargas = Array.isArray(f.cargas) ? f.cargas : [];
-  const conCifra = cargas.filter(c => Number(c.total_anual ?? 0) > 0 || c.coste_unitario != null);
+  const conCifra = cargas.filter(enMemoria);
   const sinCifra = cargas.filter(c => !conCifra.includes(c));
   return (
     <div style={{ padding: '4px 4px 16px', fontSize: 13, lineHeight: 1.55 }}>
@@ -50,20 +50,26 @@ function Detalle({ f, r }) {
                 <tr key={i}>
                   <td>{c.sentido === 'ahorro' ? <strong>Se quita: </strong> : null}{c.descripcion}{c.periodicidad === 'una_vez' ? ' (una sola vez)' : ''}</td>
                   <td className="cgOcultaMovil">{A_QUIEN[c.afecta_a] ?? c.afecta_a}</td>
-                  <td className="n cgOcultaMovil">{numero(c.coste_unitario)} × {numero(c.frecuencia || 1)} × {numero(c.poblacion)}</td>
-                  <td className="n">{Number(c.total_anual ?? 0) > 0 ? euros(c.total_anual) : '—'}</td>
+                  <td className="n cgOcultaMovil">{c.cuadra === true ? `${numero(c.coste_unitario)} × ${numero(c.frecuencia || 1)} × ${numero(c.poblacion)}` : '—'}</td>
+                  <td className="n">{euros(c.total_anual)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {r.fuente === 'ficha' && (
+        <div style={{ marginTop: 8 }}>La memoria da esta cifra en su resumen: <strong>{euros(f.cifra_ficha)}</strong> {f.sentido_ficha === 'reduccion' ? 'menos' : 'más'} en trámites.</div>
+      )}
+      {r.parcial && (
+        <div style={{ marginTop: 8, fontSize: 12, color: P.gris }}>Solo se suman los importes que aparecen escritos en la memoria; el resto no se incluye.</div>
+      )}
       {r.porAfectado != null && (
         <div style={{ marginTop: 8 }}>Unos <strong>{euros(r.porAfectado)} al año por cada afectado</strong>, según la propia memoria.</div>
       )}
       {(sinCifra.length > 0 || f.sin_cuantificar) && (
         <div style={{ marginTop: 10 }}>
-          <strong>Trámites que la memoria menciona sin cifrar: </strong>
+          <strong>Otros trámites que menciona la memoria: </strong>
           {[...sinCifra.map(c => `${c.descripcion}${c.afecta_a === 'administraciones' ? ' (para las administraciones)' : ''}`), f.sin_cuantificar].filter(Boolean).join('; ')}
         </div>
       )}
@@ -170,7 +176,7 @@ export default function Cargas() {
         <div>
           <p style={{ margin: 0 }}>Las cifras son las que da cada ministerio en la Memoria del Análisis de Impacto Normativo, publicada en el Portal de Transparencia. Se calculan con el método simplificado del Gobierno, derivado del modelo de costes estándar holandés: coste de cada trámite × veces al año × número de afectados. Los costes por trámite son los de la tabla oficial de 2009 (por ejemplo, 80 € una solicitud en papel y 5 € por internet) y no se han actualizado desde entonces.</p>
           <p style={{ margin: 0 }}>Solo mide el papeleo: no incluye lo que cuesta cumplir la norma en sí (obras, equipos, personal) ni lo que le cuesta a la Administración tramitarlo. Un coste alto no significa que la norma sea mala: mide cuánto trabajo administrativo exige, no lo que consigue.</p>
-          <p style={{ margin: 0 }}>Un modelo de lenguaje lee el apartado de cargas de cada memoria y anota sus cifras sin calcular ni completar nada. {totales.sinMemoria} normas no tienen memoria publicada y {totales.ilegibles} memorias son documentos escaneados que no se pueden leer automáticamente.</p>
+          <p style={{ margin: 0 }}>Un modelo de lenguaje lee el apartado de cargas de cada memoria y anota sus cifras. Después se comprueba de forma automática que cada importe aparece escrito tal cual en la memoria: los que no aparecen no se publican. El desglose «€ cada vez × veces × afectados» solo se enseña cuando la multiplicación da el total que dice la memoria. {totales.sinMemoria} normas no tienen memoria publicada y {totales.ilegibles} memorias son documentos escaneados que no se pueden leer automáticamente.</p>
         </div>
       </details>
     </div>

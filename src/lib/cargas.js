@@ -12,38 +12,44 @@ export function tituloCorto(titulo) {
   return { norma, asunto: asunto ? asunto.charAt(0).toUpperCase() + asunto.slice(1) : '' };
 }
 
+export function enMemoria(c) {
+  return c?.en_memoria === true && Number(c.total_anual ?? 0) > 0;
+}
+
 export function resumenNorma(f) {
-  const r = { nuevaAnual: 0, nuevaUnica: 0, nuevaSinPeriodo: 0, ahorroAnual: 0, ahorroUnico: 0, ahorroSinPeriodo: 0, fuente: 'ninguna', porAfectado: null };
+  const r = { nuevaAnual: 0, nuevaUnica: 0, nuevaSinPeriodo: 0, ahorroAnual: 0, ahorroUnico: 0, ahorroSinPeriodo: 0, fuente: 'ninguna', parcial: false, porAfectado: null };
   const cargas = Array.isArray(f?.cargas) ? f.cargas : [];
-  for (const c of cargas) {
-    const t = Number(c.total_anual ?? 0);
-    if (!(t > 0)) continue;
-    const ahorro = c.sentido === 'ahorro';
-    if (c.periodicidad === 'anual') ahorro ? (r.ahorroAnual += t) : (r.nuevaAnual += t);
-    else if (c.periodicidad === 'una_vez') ahorro ? (r.ahorroUnico += t) : (r.nuevaUnica += t);
-    else ahorro ? (r.ahorroSinPeriodo += t) : (r.nuevaSinPeriodo += t);
-    r.fuente = 'desglose';
-  }
-  if (r.fuente === 'ninguna') {
-    const ficha = Number(f?.cifra_ficha ?? 0);
-    if (ficha > 0 && f?.sentido_ficha === 'incremento') { r.nuevaSinPeriodo = ficha; r.fuente = 'ficha'; }
-    else if (ficha > 0 && f?.sentido_ficha === 'reduccion') { r.ahorroSinPeriodo = ficha; r.fuente = 'ficha'; }
-    else {
-      const nuevo = Number(f?.coste_nuevo_declarado ?? 0);
-      const ahorro = Number(f?.ahorro_declarado ?? 0);
-      if (nuevo > 0) r.nuevaSinPeriodo = nuevo;
-      if (ahorro > 0) r.ahorroSinPeriodo = ahorro;
-      if (nuevo > 0 || ahorro > 0) r.fuente = 'ficha';
+  const conImporte = cargas.filter(c => Number(c.total_anual ?? 0) > 0);
+  const comprobadas = conImporte.filter(enMemoria);
+  const completo = comprobadas.length > 0 && comprobadas.length === conImporte.length;
+  const ficha = Number(f?.cifra_ficha ?? 0);
+  const fichaValida = f?.ficha_en_memoria === true && ficha > 0 && ['incremento', 'reduccion'].includes(f?.sentido_ficha);
+
+  if (completo || (!fichaValida && comprobadas.length > 0)) {
+    for (const c of comprobadas) {
+      const t = Number(c.total_anual);
+      const ahorro = c.sentido === 'ahorro';
+      if (c.periodicidad === 'anual') ahorro ? (r.ahorroAnual += t) : (r.nuevaAnual += t);
+      else if (c.periodicidad === 'una_vez') ahorro ? (r.ahorroUnico += t) : (r.nuevaUnica += t);
+      else ahorro ? (r.ahorroSinPeriodo += t) : (r.nuevaSinPeriodo += t);
     }
+    r.fuente = 'desglose';
+    r.parcial = !completo;
+  } else if (fichaValida) {
+    if (f.sentido_ficha === 'incremento') r.nuevaSinPeriodo = ficha;
+    else r.ahorroSinPeriodo = ficha;
+    r.fuente = 'ficha';
   }
   r.nueva = r.nuevaAnual + r.nuevaUnica + r.nuevaSinPeriodo;
   r.ahorro = r.ahorroAnual + r.ahorroUnico + r.ahorroSinPeriodo;
-  const poblaciones = new Set(cargas.filter(c => c.sentido !== 'ahorro' && Number(c.total_anual ?? 0) > 0).map(c => Number(c.poblacion ?? 0)));
-  if (poblaciones.size === 1) {
+
+  const nuevas = comprobadas.filter(c => c.sentido !== 'ahorro');
+  const poblaciones = new Set(nuevas.map(c => Number(c.poblacion ?? 0)));
+  if (completo && nuevas.length && nuevas.every(c => c.cuadra === true && c.periodicidad === 'anual') && poblaciones.size === 1) {
     const p = [...poblaciones][0];
-    if (p > 1 && r.nuevaAnual > 0 && r.nuevaUnica === 0 && r.nuevaSinPeriodo === 0) r.porAfectado = r.nuevaAnual / p;
+    if (p > 1 && r.nuevaUnica === 0 && r.nuevaSinPeriodo === 0) r.porAfectado = r.nuevaAnual / p;
   }
-  r.sinCifrarAdministraciones = cargas.filter(c => c.afecta_a === 'administraciones' && !(Number(c.total_anual ?? 0) > 0)).length;
+  r.sinCifrarAdministraciones = cargas.filter(c => c.afecta_a === 'administraciones' && !enMemoria(c)).length;
   return r;
 }
 
@@ -59,20 +65,21 @@ export function euros(n) {
   return `${miles(Math.round(v))} €`;
 }
 
-function partes(anual, unica, sinPeriodo, fuente) {
+function partes(anual, unica, sinPeriodo, fuente, parcial) {
+  const pre = parcial ? 'al menos ' : '';
   return [
-    [anual, `${euros(anual)} al año`],
-    [unica, `${euros(unica)} una sola vez`],
-    [sinPeriodo, `${euros(sinPeriodo)}${fuente === 'ficha' ? ' según el resumen de la memoria' : ' sin precisar si cada año'}`]
+    [anual, `${pre}${euros(anual)} al año`],
+    [unica, `${pre}${euros(unica)} una sola vez`],
+    [sinPeriodo, `${pre}${euros(sinPeriodo)}${fuente === 'ficha' ? ' según el resumen de la memoria' : ' sin precisar si cada año'}`]
   ].filter(([v]) => v > 0).sort((a, b) => b[0] - a[0]).map(([, t]) => t);
 }
 
 export function partesNueva(r) {
-  return partes(r.nuevaAnual, r.nuevaUnica, r.nuevaSinPeriodo, r.fuente);
+  return partes(r.nuevaAnual, r.nuevaUnica, r.nuevaSinPeriodo, r.fuente, r.parcial);
 }
 
 export function partesAhorro(r) {
-  return partes(r.ahorroAnual, r.ahorroUnico, r.ahorroSinPeriodo, r.fuente);
+  return partes(r.ahorroAnual, r.ahorroUnico, r.ahorroSinPeriodo, r.fuente, r.parcial);
 }
 
 export const IMPACTO = {
